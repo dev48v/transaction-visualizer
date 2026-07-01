@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>@Transactional Visualizer — Spring propagation &amp; isolation, live</title>
+<meta name="description" content="See how Spring @Transactional actually behaves: pick a propagation (REQUIRED, REQUIRES_NEW, NESTED, …) and watch which writes commit or roll back when an inner or outer method throws — plus an isolation-level matrix for dirty / non-repeatable / phantom reads. Runs in your browser." />
+<style>
+  :root{
+    --bg:#0c0a12; --bg2:#120e1a; --card:#181222; --card2:#20182e;
+    --line:#2f2442; --ink:#efeaf6; --mut:#a99cc0; --dim:#71638c;
+    --violet:#a855f7; --violet2:#9333ea; --violetl:#d8b4fe;
+    --green:#34d399; --red:#fb7185; --amber:#fbbf24; --blue:#60a5fa; --gray:#94a3b8;
+  }
+  *{box-sizing:border-box} html,body{margin:0;padding:0}
+  body{background:radial-gradient(1100px 560px at 82% -10%,#241340 0%,var(--bg) 55%);color:var(--ink);
+       font:15px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;min-height:100vh}
+  a{color:var(--violetl);text-decoration:none} a:hover{text-decoration:underline}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  .wrap{max-width:1080px;margin:0 auto;padding:26px 20px 60px}
+  header.top{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap}
+  h1{font-size:24px;margin:0;letter-spacing:-.4px;display:flex;align-items:center;gap:10px}
+  h1 .k{color:var(--violet)}
+  .sub{color:var(--mut);margin:7px 0 0;max-width:760px}
+  .gh{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;padding:8px 14px;font-size:13px;white-space:nowrap}
+  .gh:hover{border-color:var(--violet2);text-decoration:none}
+
+  .tabs{display:flex;gap:8px;margin-top:20px}
+  .tab{border:1px solid var(--line);background:var(--card2);color:var(--mut);border-radius:9px 9px 0 0;padding:9px 16px;cursor:pointer;font-size:13px;font-weight:600}
+  .tab.on{color:var(--ink);border-color:var(--violet2);border-bottom-color:transparent;background:var(--card)}
+  .pane{display:none} .pane.on{display:block}
+
+  .layout{display:grid;grid-template-columns:270px 1fr;gap:18px;margin-top:0}
+  @media(max-width:860px){.layout{grid-template-columns:1fr}}
+  .panel{background:linear-gradient(180deg,var(--card),var(--bg2));border:1px solid var(--line);border-radius:0 12px 12px 12px;padding:16px}
+  .panel h2{font-size:12px;text-transform:uppercase;letter-spacing:.12em;color:var(--mut);margin:0 0 12px}
+  label.f{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin:12px 0 5px}
+  select{width:100%;background:#0a0810;border:1px solid var(--line);border-radius:9px;padding:9px 11px;color:var(--ink);font:inherit;font-size:14px}
+  select:focus{outline:0;border-color:var(--violet2)}
+  .tog{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mut);margin-top:12px;cursor:pointer}
+  .tog input{accent-color:var(--violet)}
+  .code{background:#0a0810;border:1px solid var(--line);border-radius:9px;padding:11px;margin-top:14px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.6;color:var(--mut)}
+  .code .an{color:var(--blue)} .code .kw{color:var(--violetl)} .code .hl{color:var(--amber)}
+
+  .tl{list-style:none;margin:0;padding:0;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+  .tl li{display:flex;gap:10px;align-items:baseline;padding:6px 0;border-bottom:1px solid #1a1428}
+  .tl .tx{font-size:10px;border:1px solid var(--line);border-radius:5px;padding:1px 6px;color:var(--mut);white-space:nowrap}
+  .tl .tx.t1{color:var(--violetl);border-color:var(--violet2)} .tl .tx.t2{color:var(--amber);border-color:#4a3a16} .tl .tx.none{color:var(--gray)}
+  .tl .msg .b{color:var(--blue)} .tl .msg .g{color:var(--green)} .tl .msg .r{color:var(--red)} .tl .msg .a{color:var(--amber)} .tl .msg .d{color:var(--dim)}
+  .state{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px}
+  .sc{border:1px solid var(--line);border-radius:11px;padding:13px;text-align:center}
+  .sc .n{font-weight:700;font-size:14px}
+  .sc .v{font-family:ui-monospace,monospace;font-size:13px;margin-top:6px;font-weight:700}
+  .sc.commit{border-color:#1c4a39} .sc.commit .v{color:var(--green)}
+  .sc.rollback{border-color:#4d2630} .sc.rollback .v{color:var(--red)}
+  .sc.none{opacity:.6} .sc.none .v{color:var(--gray)}
+  .explain{margin-top:14px;background:#100c1a;border:1px solid var(--line);border-radius:11px;padding:12px 14px;color:var(--mut);font-size:13px;line-height:1.6}
+  .explain b{color:var(--ink)}
+
+  /* isolation */
+  table{width:100%;border-collapse:collapse;font-size:13px;margin-top:6px}
+  th,td{padding:9px 8px;border-bottom:1px solid var(--line);text-align:center}
+  th{color:var(--mut);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.06em}
+  td.lv{text-align:left;font-family:ui-monospace,monospace;color:var(--violetl);white-space:nowrap}
+  tr.on{background:#1a1230}
+  .yes{color:var(--green)} .no{color:var(--red)}
+  .lvpick{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+  .lvb{border:1px solid var(--line);background:var(--card2);color:var(--mut);border-radius:8px;padding:7px 12px;cursor:pointer;font-family:ui-monospace,monospace;font-size:12px}
+  .lvb.on{border-color:var(--violet);color:var(--ink);background:#1a1230}
+  .anoms{display:flex;flex-direction:column;gap:10px;margin-top:14px}
+  .anom{border:1px solid var(--line);border-radius:11px;padding:12px 14px}
+  .anom.occurs{border-color:#4d2630} .anom.prevented{border-color:#1c4a39}
+  .anom .h{font-weight:700;display:flex;justify-content:space-between;gap:8px}
+  .anom .verdict.occurs{color:var(--red)} .anom .verdict.prevented{color:var(--green)}
+  .anom .steps{margin-top:7px;font-family:ui-monospace,monospace;font-size:12px;color:var(--mut);line-height:1.7}
+  footer{margin-top:34px;color:var(--dim);font-size:12.5px;text-align:center;border-top:1px solid var(--line);padding-top:18px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1><span class="k">&#128179;</span> @Transactional Visualizer</h1>
+      <p class="sub">Two things about Spring's <code>@Transactional</code> that everyone gets wrong: <b>propagation</b> (what happens when a transactional method calls another) and <b>isolation</b> (which read anomalies a level allows). Poke both and watch exactly what commits, rolls back, or leaks.</p>
+    </div>
+    <a class="gh" id="ghlink" href="https://github.com/dev48v/transaction-visualizer" target="_blank" rel="noopener">&#9733; Star on GitHub</a>
+  </header>
+
+  <div class="tabs">
+    <button class="tab on" data-t="prop">Propagation</button>
+    <button class="tab" data-t="iso">Isolation</button>
+  </div>
+
+  <!-- PROPAGATION -->
+  <div class="pane on" id="prop">
+    <div class="layout">
+      <aside class="panel">
+        <h2>Scenario</h2>
+        <div class="code"><span class="an">@Transactional</span>  <span class="d">// REQUIRED</span>
+<span class="kw">void</span> placeOrder() {
+  orderRepo.save(order);   <span class="d">// write 1</span>
+  audit.log();             <span class="d">// ↓</span>
+  <span class="hl" id="ofcode" style="display:none">throw ...;         // outer fails</span>
+}
+<span class="an" id="propcode">@Transactional(REQUIRED)</span>
+<span class="kw">void</span> log() {
+  auditRepo.save(entry);   <span class="d">// write 2</span>
+  <span class="hl" id="afcode" style="display:none">throw ...;         // audit fails</span>
+}</div>
+        <label class="f">audit.log() propagation</label>
+        <select id="prop-sel">
+          <option>REQUIRED</option><option>REQUIRES_NEW</option><option>NESTED</option>
+          <option>SUPPORTS</option><option>NOT_SUPPORTED</option><option>MANDATORY</option><option>NEVER</option>
+        </select>
+        <label class="tog"><input type="checkbox" id="auditFail"> audit.log() throws</label>
+        <label class="tog"><input type="checkbox" id="outerFail"> placeOrder() throws after audit</label>
+      </aside>
+      <div class="panel">
+        <h2>What happens</h2>
+        <ul class="tl" id="tl"></ul>
+        <div class="state">
+          <div class="sc" id="s-order"><div class="n">Order</div><div class="v">—</div></div>
+          <div class="sc" id="s-audit"><div class="n">AuditLog</div><div class="v">—</div></div>
+        </div>
+        <div class="explain" id="explain"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ISOLATION -->
+  <div class="pane" id="iso">
+    <div class="panel" style="border-radius:0 12px 12px 12px">
+      <h2>Which anomalies each level allows</h2>
+      <div style="overflow-x:auto"><table id="matrix">
+        <thead><tr><th style="text-align:left">Isolation level</th><th>Dirty read</th><th>Non-repeatable read</th><th>Phantom read</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+      <div class="lvpick" id="lvpick"></div>
+      <div class="anoms" id="anoms"></div>
+    </div>
+  </div>
+
+  <footer>A teaching model of Spring <code>@Transactional</code>. Propagation/isolation semantics match Spring + the SQL standard; NESTED needs a savepoint-capable DataSourceTransactionManager. MIT.</footer>
+</div>
+
+<script>
+"use strict";
+const $=s=>document.querySelector(s);
+
+/* ============ PROPAGATION ============ */
+function compute(prop, af, of){
+  const ev=[]; const E=(tx,cls,msg)=>ev.push({tx,cls,msg});
+  let order="rolled back", audit="not written";
+
+  E("T1","b","BEGIN T1 (placeOrder, REQUIRED)");
+  E("T1","g","save Order → pending in T1");
+
+  const joinReq = ()=>{ // REQUIRED/MANDATORY/SUPPORTS join outer
+    E("T1","d","log() joins the existing transaction T1");
+    E("T1","g","save AuditLog → pending in T1");
+    if(af){ E("T1","r","log() throws → T1 marked rollback-only"); E("T1","r","ROLLBACK T1 (even if caller catches it)"); order="rolled back"; audit="rolled back"; return; }
+    if(of){ E("T1","r","placeOrder() throws → ROLLBACK T1"); order="rolled back"; audit="rolled back"; return; }
+    E("T1","g","COMMIT T1"); order="committed"; audit="committed";
+  };
+
+  if(prop==="NEVER"){
+    E("none","r","✗ log(NEVER) but T1 is active → throws IllegalTransactionStateException");
+    E("T1","r","exception propagates → ROLLBACK T1");
+    order="rolled back"; audit="not written";
+  } else if(prop==="REQUIRED"||prop==="MANDATORY"||prop==="SUPPORTS"){
+    joinReq();
+  } else if(prop==="REQUIRES_NEW"){
+    E("T1","a","suspend T1");
+    E("T2","b","BEGIN T2 (independent)");
+    E("T2","g","save AuditLog → pending in T2");
+    if(af){ E("T2","r","log() throws → ROLLBACK T2 (audit gone)"); E("T1","a","resume T1"); E("T1","r","exception propagates → ROLLBACK T1"); order="rolled back"; audit="rolled back"; }
+    else { E("T2","g","COMMIT T2 → AuditLog is now permanent"); E("T1","a","resume T1"); audit="committed";
+      if(of){ E("T1","r","placeOrder() throws → ROLLBACK T1"); order="rolled back"; E("T1","a","…but AuditLog already committed in T2 — it survives!"); }
+      else { E("T1","g","COMMIT T1"); order="committed"; } }
+  } else if(prop==="NESTED"){
+    E("T1","a","SAVEPOINT in T1 (nested)");
+    E("T1","g","save AuditLog → pending after savepoint");
+    if(af){ E("T1","a","log() throws → caller catches → ROLLBACK TO SAVEPOINT (audit undone)"); audit="rolled back";
+      if(of){ E("T1","r","placeOrder() throws → ROLLBACK T1"); order="rolled back"; }
+      else { E("T1","g","COMMIT T1 → Order kept, audit not"); order="committed"; } }
+    else { if(of){ E("T1","r","placeOrder() throws → ROLLBACK T1 (savepoint included)"); order="rolled back"; audit="rolled back"; }
+      else { E("T1","g","COMMIT T1"); order="committed"; audit="committed"; } }
+  } else if(prop==="NOT_SUPPORTED"){
+    E("T1","a","suspend T1");
+    E("none","g","log() runs with NO transaction (auto-commit)");
+    E("none","g","save AuditLog → auto-committed immediately"); audit="committed";
+    if(af){ E("none","r","log() throws after the auto-committed write"); E("T1","a","resume T1"); E("T1","r","exception propagates → ROLLBACK T1"); order="rolled back"; }
+    else { E("T1","a","resume T1"); if(of){ E("T1","r","placeOrder() throws → ROLLBACK T1"); order="rolled back"; } else { E("T1","g","COMMIT T1"); order="committed"; } }
+    if(order==="rolled back") ev.push({tx:"none",cls:"a",msg:"…AuditLog already auto-committed — it survives!"});
+  }
+  return {ev, order, audit};
+}
+const EXPL={
+  REQUIRED:"<b>REQUIRED</b> (the default): the inner method joins the caller's transaction. There's one transaction, so any failure rolls back <b>everything</b> — and once it's marked rollback-only, even catching the exception can't save it (you get an UnexpectedRollbackException at commit).",
+  REQUIRES_NEW:"<b>REQUIRES_NEW</b>: the caller's transaction is suspended and a brand-new, independent one runs. It commits on its own — so an audit written with REQUIRES_NEW <b>survives even if the outer transaction rolls back</b>. That's the classic 'always log this no matter what' pattern.",
+  NESTED:"<b>NESTED</b>: a savepoint inside the outer transaction. If the inner part fails and the caller catches it, only the work since the savepoint is undone (<b>partial rollback</b>) and the outer can still commit. But if the outer rolls back, the nested work goes with it. Needs a savepoint-capable DataSourceTransactionManager (JPA/Hibernate often can't).",
+  SUPPORTS:"<b>SUPPORTS</b>: run in a transaction if one exists, otherwise run non-transactionally. Here a transaction exists, so it behaves like REQUIRED (joins T1).",
+  NOT_SUPPORTED:"<b>NOT_SUPPORTED</b>: suspend any current transaction and run with none — each statement auto-commits. The audit write persists immediately and independently, so it <b>survives an outer rollback</b> (but you also lose atomicity for it).",
+  MANDATORY:"<b>MANDATORY</b>: there <b>must</b> already be a transaction, else it throws. One exists, so it joins T1 (like REQUIRED). Use it to assert 'my caller must have opened a transaction'.",
+  NEVER:"<b>NEVER</b>: there must be <b>no</b> transaction. Since placeOrder already opened one, calling log(NEVER) throws immediately — nothing is written and the outer transaction rolls back."
+};
+function renderProp(){
+  const prop=$("#prop-sel").value, af=$("#auditFail").checked, of=$("#outerFail").checked;
+  $("#afcode").style.display=af?"":"none"; $("#ofcode").style.display=of?"":"none";
+  $("#propcode").textContent="@Transactional("+prop+")";
+  const {ev,order,audit}=compute(prop,af,of);
+  $("#tl").innerHTML=ev.map(e=>`<li><span class="tx ${e.tx==='T1'?'t1':e.tx==='T2'?'t2':'none'}">${e.tx}</span><span class="msg"><span class="${e.cls}">${e.msg}</span></span></li>`).join("");
+  setState("#s-order","Order",order); setState("#s-audit","AuditLog",audit);
+  $("#explain").innerHTML=EXPL[prop];
+}
+function setState(sel,name,v){ const el=$(sel); const cls=v==="committed"?"commit":v==="rolled back"?"rollback":"none"; el.className="sc "+cls; el.innerHTML=`<div class="n">${name}</div><div class="v">${v==='committed'?'✓ committed':v==='rolled back'?'✗ rolled back':'— not written'}</div>`; }
+
+/* ============ ISOLATION ============ */
+const LEVELS=[
+  {n:"READ_UNCOMMITTED", dirty:1, nonrep:1, phantom:1},
+  {n:"READ_COMMITTED",   dirty:0, nonrep:1, phantom:1},
+  {n:"REPEATABLE_READ",  dirty:0, nonrep:0, phantom:1},
+  {n:"SERIALIZABLE",     dirty:0, nonrep:0, phantom:0},
+];
+const ANOM=[
+  {key:"dirty", name:"Dirty read", desc:"T1 reads a row T2 changed but hasn't committed.",
+    steps:l=>[["T2","UPDATE balance = 200 (not committed yet)"],["T1","SELECT balance"], l?["T1","reads 200 — a value that may be rolled back ✗"]:["T1","reads 100 — can't see T2's uncommitted change ✓"]]},
+  {key:"nonrep", name:"Non-repeatable read", desc:"T1 reads a row twice and gets different values (T2 committed in between).",
+    steps:l=>[["T1","SELECT balance → 100"],["T2","UPDATE balance = 200; COMMIT"], l?["T1","SELECT balance → 200 — same query, different answer ✗"]:["T1","SELECT balance → 100 — stable within the transaction ✓"]]},
+  {key:"phantom", name:"Phantom read", desc:"T1 re-runs a range query and new rows appear (T2 inserted + committed).",
+    steps:l=>[["T1","SELECT count(*) WHERE amt>50 → 3"],["T2","INSERT amt=90; COMMIT"], l?["T1","SELECT count(*) WHERE amt>50 → 4 — a phantom row ✗"]:["T1","SELECT count(*) WHERE amt>50 → 3 — range is stable ✓"]]},
+];
+let isoLevel=1;
+function renderMatrix(){
+  const tb=$("#matrix tbody"); tb.innerHTML="";
+  LEVELS.forEach((l,i)=>{ tb.insertAdjacentHTML("beforeend",`<tr class="${i===isoLevel?'on':''}"><td class="lv">${l.n}</td>${["dirty","nonrep","phantom"].map(k=>`<td>${l[k]?'<span class="no">✗ possible</span>':'<span class="yes">✓ prevented</span>'}</td>`).join("")}</tr>`); });
+  const lp=$("#lvpick"); lp.innerHTML="";
+  LEVELS.forEach((l,i)=>{ const b=document.createElement("button"); b.className="lvb"+(i===isoLevel?" on":""); b.textContent=l.n; b.onclick=()=>{isoLevel=i;renderMatrix();}; lp.appendChild(b); });
+  const lvl=LEVELS[isoLevel];
+  $("#anoms").innerHTML=ANOM.map(a=>{ const occurs=lvl[a.key==="nonrep"?"nonrep":a.key]; const st=a.steps(occurs);
+    return `<div class="anom ${occurs?'occurs':'prevented'}"><div class="h"><span>${a.name}</span><span class="verdict ${occurs?'occurs':'prevented'}">${occurs?'✗ can occur':'✓ prevented'}</span></div>
+      <div style="color:var(--dim);font-size:12px;margin-top:2px">${a.desc}</div>
+      <div class="steps">${st.map(([t,m])=>`<div><b style="color:${t==='T1'?'var(--violetl)':'var(--amber)'}">${t}</b>  ${m}</div>`).join("")}</div></div>`;
+  }).join("");
+}
+
+/* wire */
+document.querySelectorAll(".tab").forEach(t=>t.onclick=()=>{ document.querySelectorAll(".tab").forEach(x=>x.classList.remove("on")); document.querySelectorAll(".pane").forEach(x=>x.classList.remove("on")); t.classList.add("on"); $("#"+t.dataset.t).classList.add("on"); });
+["prop-sel","auditFail","outerFail"].forEach(id=>$("#"+id).addEventListener("change",renderProp));
+document.getElementById("ghlink").href="https://github.com/dev48v/transaction-visualizer";
+renderProp(); renderMatrix();
+</script>
+</body>
+</html>
